@@ -57,7 +57,7 @@ def export_legacy_test_node_predictions(
     node_vocab: dict[str, int] | None = None,
     checkpoint_path: Path | None = None,
 ) -> Path:
-    """Write test pred-vs-true node table: prediction, actual, difference.
+    """Write test node prediction table: prediction, actual, difference.
 
     Columns:
     ``test_scenario, operating_point, contingency, component_name,
@@ -117,7 +117,7 @@ def export_legacy_test_node_predictions(
     export_path = Path(export_path)
     export_path.parent.mkdir(parents=True, exist_ok=True)
     export_df.to_csv(export_path, index=False)
-    logger.info("Saved pred-vs-true node table: %s (rows=%d)", export_path, len(export_df))
+    logger.info("Saved test node predictions: %s (rows=%d)", export_path, len(export_df))
     return export_path
 
 
@@ -1062,7 +1062,7 @@ def run_task_training(
     legacy_export_path = None
     try:
         test_outputs_export = (
-            Path(training_dir) / task / "test_outputs" / "test_pred_vs_true_node_table.csv"
+            Path(training_dir) / task / "test_outputs" / "test_node_predictions.csv"
         )
         legacy_export_path = export_legacy_test_node_predictions(
             task=task,
@@ -1073,7 +1073,7 @@ def run_task_training(
             checkpoint_path=checkpoint_path,
         )
     except (FileNotFoundError, KeyError) as exc:
-        logger.warning("Skip pred-vs-true node table export: %s", exc)
+        logger.warning("Skip test node prediction export: %s", exc)
 
     return {
         "best_trial": int(best_trial.number),
@@ -1084,7 +1084,7 @@ def run_task_training(
         "checkpoint": str(checkpoint_path),
         "final_retrain_path": str(state_path),
         "test": test_result,
-        "test_pred_vs_true_node_table": str(legacy_export_path) if legacy_export_path else None,
+        "test_node_predictions": str(legacy_export_path) if legacy_export_path else None,
         "log_kpi_mean": log_mean,
         "log_kpi_std": log_std,
     }

@@ -25,7 +25,7 @@ End-to-end **pair-aware GINE training**: build a shared PyG dataset (voltage + s
 | `data/model/<study_name>/voltage_best_model.pt`, `spower_best_model.pt` | Deployment checkpoints |
 | `data/model/<study_name>/voltage_best_hparams.json`, `spower_best_hparams.json` | Checkpoint metadata (hparams, vocabs, cuts, …) |
 | `data/model/<study_name>/training_summary.json` | Best-trial summary for both tasks |
-| `data/training/<study_name>/voltage/`, `…/<study_name>/spower/` | Per-task Optuna SQLite/CSV, `optuna_trials/trial_N/` (incl. mid-trial `resume.pt`), test outputs, and `plots/` (`optuna.study_name`). `loss_curve.png` is one multi-subplot figure (total + classification / regression / gate / ordinal; train blue / val orange) from the best trial’s `history.csv` via [`training_plots`](../modules/training_plots.md) |
+| `data/training/<study_name>/voltage/`, `…/<study_name>/spower/` | Per-task Optuna SQLite/CSV, `optuna_trials/trial_N/` (incl. mid-trial `resume.pt`), `test_outputs/` (`test_predictions.csv`, `test_node_predictions.csv`, metrics), and `plots/` (`optuna.study_name`). `loss_curve.png` is one multi-subplot figure (total + classification / regression / gate / ordinal; train blue / val orange) from the best trial’s `history.csv` via [`training_plots`](../modules/training_plots.md) |
 
 ## Main entry point
 
@@ -91,7 +91,7 @@ Each task uses Optuna `study.optimize(objective, n_trials=...)` (pruned trials c
 
 Training is single-process (no parallel Optuna workers). After every epoch, each active trial writes `data/training/<study_name>/<task>/optuna_trials/trial_N/resume.pt` (model, optimizer, scheduler, history, best validation state). On restart of the same task:
 
-1. Incomplete `trial_*` folders with `resume.pt` continue the **same** Optuna trial number from the next epoch (not a new trial).
+1. Incomplete `trial_*` folders with `resume.pt` continue the **same** Optuna trial number from the next epoch (not FAIL’d into a new trial).
 2. Then `study.optimize` asks for the remaining trials until the study has `n_trials` total (Optuna semantics; pruned counts).
 3. Voltage and Spower keep separate SQLite DBs and trial trees, so resume is **per task**.
 

@@ -34,16 +34,16 @@ kpi:
   step_sec: 1.0
   class_bins:
     voltage:
-      cuts: [1e-06, 1.4999999999999999e-05, 5.9999999999999995e-05, 0.000225] # fair log-ish spacing; rebuild Dataset_*.csv to train on these
+      cuts: [1e-07, 5e-06, 3.75e-05, 0.00015] # fair log-ish spacing; rebuild Dataset_*.csv to train on these
     spower:
-      cuts: [1e-06, 2.9999999999999997e-05, 0.00011999999999999999, 0.00045]
+      cuts: [1e-07, 2e-05, 0.0001, 0.0006]
 
 model:
   num_classes: 6
 
 training:
-  epochs: 120
-  patience: 15
+  epochs: 100
+  patience: 12
   batch_size: 16
   split_mode: operating_point
   seed: 42
@@ -70,15 +70,15 @@ training:
       within_one_weight: 0.10
 
 optuna:
-  n_trials: 30
+  n_trials: 15
   study_name: nordic
   hparams:
     hidden_dim:
       type: categorical
-      choices: [64, 128, 256]
+      choices: [128, 256]
     node_id_dim:
       type: categorical
-      choices: [24, 32, 48]
+      choices: [16, 24, 32]
     contingency_id_dim:
       type: categorical
       choices: [16, 32, 64]
@@ -90,24 +90,24 @@ optuna:
       choices: [8, 16, 32]
     num_gnn_layers:
       type: int
-      low: 4
-      high: 6
+      low: 3
+      high: 5
     decoder_hidden_dim:
       type: categorical
       choices: [128, 256, 512]
     dropout:
       type: float
       low: 0.02
-      high: 0.15
+      high: 0.25
     lr:
       type: float
-      low: 0.00005
-      high: 0.001
+      low: 0.00001
+      high: 0.0015
       log: true
     weight_decay:
       type: float
       low: 0.0000001
-      high: 0.0001
+      high: 0.001
       log: true
 
 inference:

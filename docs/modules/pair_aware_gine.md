@@ -69,6 +69,8 @@ After evaluating the final best model on the test set, diagnostic figures are wr
 | `distance_histogram.png` | Histogram of signed prediction offsets (pred − true) |
 | `node_example_cls<N>_<UNDER\|OVER>_ex<k>_of_5.png` | Up to 5 under- and 5 over-prediction examples |
 
+Test tables under `data/training/<study_name>/<task>/test_outputs/` include `test_predictions.csv` and `test_node_predictions.csv` (`component_name`, `predicted_kpi_class`, `actual_kpi_class`, `difference`) — see [`pair_aware_training`](pair_aware_training.md#test_node_predictionscsv).
+
 Per Optuna trial, mid-run state also lives under `optuna_trials/trial_N/` (`resume.pt`, `params.json`, …) — documented in [`pair_aware_training`](pair_aware_training.md#per-trial-folder-optuna_trialstrial_n).
 
 ## Notes

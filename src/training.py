@@ -981,19 +981,31 @@ def main() -> None:
     logger.info("Val OPs:   %s", ", ".join(val_ops))
     logger.info("Test OPs:  %s", ", ".join(test_ops))
 
-    # Fit ONE set of scalers (same graph feature space for both tasks)
-    x_scaler = StandardScaler()
-    x_scaler.fit(np.vstack([d.x[:, node_cont_cols].cpu().numpy() for d in train_all]))
+    # Fit ONE set of scalers (same graph feature space for both tasks),
+    # or reuse existing pickles under model_dir for resume consistency.
+    x_scaler_path = model_dir / "x_scaler.pkl"
+    edge_scaler_path = model_dir / "edge_attr_scaler.pkl"
     edge_cont_cols = _edge_cont_cols_from_metadata(train_all[0])
-    edge_rows = [d.edge_attr[:, edge_cont_cols].cpu().numpy() for d in train_all if d.edge_attr.shape[0] > 0]
-    if not edge_rows:
-        raise RuntimeError("No edges in train split; cannot fit edge scaler.")
-    edge_attr_scaler = StandardScaler()
-    edge_attr_scaler.fit(np.vstack(edge_rows))
 
-    joblib.dump(x_scaler, model_dir / "x_scaler.pkl")
-    joblib.dump(edge_attr_scaler, model_dir / "edge_attr_scaler.pkl")
-    logger.info("Saved shared scalers to %s", model_dir)
+    if x_scaler_path.is_file() and edge_scaler_path.is_file():
+        x_scaler = joblib.load(x_scaler_path)
+        edge_attr_scaler = joblib.load(edge_scaler_path)
+        logger.info("Reusing scalers from %s (resume-consistent)", model_dir)
+    else:
+        x_scaler = StandardScaler()
+        x_scaler.fit(np.vstack([d.x[:, node_cont_cols].cpu().numpy() for d in train_all]))
+        edge_rows = [
+            d.edge_attr[:, edge_cont_cols].cpu().numpy()
+            for d in train_all
+            if d.edge_attr.shape[0] > 0
+        ]
+        if not edge_rows:
+            raise RuntimeError("No edges in train split; cannot fit edge scaler.")
+        edge_attr_scaler = StandardScaler()
+        edge_attr_scaler.fit(np.vstack(edge_rows))
+        joblib.dump(x_scaler, x_scaler_path)
+        joblib.dump(edge_attr_scaler, edge_scaler_path)
+        logger.info("Fitted and saved shared scalers to %s", model_dir)
 
     train_scaled = _scale_split(
         train_all,

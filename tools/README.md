@@ -57,7 +57,7 @@ Under the output directory (default `<data-path>/kpi_cut_optimization/`):
 
 - `recommendation.json` — recommended voltage / spower (and optional shared) cuts
 - `metrics_*.csv`, `pareto_*.csv`, `candidates.csv`
-- `plots/` — usability vs physical trade-off figures
+- `plots/` — usability vs physical trade-offs (selected cut highlighted) plus diagnostic class/severity figures (`01`–`11`)
 - `run_settings.json` — resolved CLI settings
 
 Copy the recommended thresholds into `config.yaml`:

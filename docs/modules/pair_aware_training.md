@@ -32,6 +32,7 @@ Repository integration for pair-aware GINE training: attach shared identity/even
 | `data/training/<study_name>/<task>/optuna_*.sqlite3`, `optuna_trials.csv` | Optuna study artifacts |
 | `data/training/<study_name>/<task>/optuna_trials/trial_N/` | Per-trial artifacts (see below) |
 | `data/training/<study_name>/<task>/final_retrain/` | Train+val retrain of best hparams (`history.csv`, `model_state.pt`; mid-run `resume.pt` if interrupted) |
+| `data/training/<study_name>/<task>/test_outputs/` | Test metrics CSVs/JSON, `test_predictions.csv`, and `test_node_predictions.csv` (component-level pred vs true) |
 | `data/training/<study_name>/<task>/plots/` | Diagnostic figures from [`training_plots`](training_plots.md): multi-subplot `loss_curve.png` + `score_curve.png` from the best Optuna trial; confusion / distance / node examples from the final train+val test eval |
 
 ### Per-trial folder (`optuna_trials/trial_N/`)
@@ -48,11 +49,11 @@ Repository integration for pair-aware GINE training: attach shared identity/even
 
 1. Read `num_classes` from `config["model"]["num_classes"]` (must be >= 2); validate `len(cuts) == num_classes - 2`.
 2. Bind task-specific label / log-KPI / mask attributes; fit train-only log-KPI mean/std using activity classes only (labels `< num_classes - 1`).
-3. Run Optuna via `study.optimize(..., n_trials=...)` (pruned counts). Prefer finishing any incomplete on-disk `trial_*` (mid-epoch `resume.pt`) before asking the remaining trials.
+3. Run Optuna via `study.optimize(..., n_trials=...)` (pruned trials count toward `n_trials`). First continue any incomplete on-disk `trial_*` from mid-epoch `resume.pt` on the **same** Optuna trial number, then ask only the remaining trials so the study ends at `n_trials` total.
 4. Sample Optuna hparams from `optuna.hparams` (capacity + optimizer only) for each new trial.
 5. Train with fixed `training.pair_aware` loss weights; maximize validation selection score (`training.pair_aware.selection_score`).
 6. Retrain the best hparams on **train+val** for the winning trial’s `best_epoch` epochs (no validation early stopping).
-7. Evaluate that final model on the test set; save it as the deployment checkpoint. Train/val Optuna plots and study tables remain from the best trial.
+7. Evaluate that final model on the test set; write `test_outputs/` (incl. `test_node_predictions.csv`) and save the deployment checkpoint. Train/val Optuna plots and study tables remain from the best trial.
 
 Voltage and Spower use **separate** Optuna studies, SQLite DBs, and `optuna_trials/` trees, but a **shared** node/contingency vocabulary from attachment. Mid-trial resume is therefore **per task**: if Voltage finished and Spower died at trial 3 / epoch 23, a restart resumes only Spower from epoch 24.
 
@@ -61,10 +62,20 @@ Voltage and Spower use **separate** Optuna studies, SQLite DBs, and `optuna_tria
 DYNAGNN trains Optuna **serially** (no parallel workers). If the process is killed mid-trial:
 
 1. Re-run the same training stage (`main.py` with `--from-step training`, or a full pipeline that reaches training).
-2. The interrupted task loads `optuna_trials/trial_N/resume.pt` and continues from the next epoch.
-3. Already-finished trials in that task’s SQLite study are kept; `optimize` is called with `remaining = n_trials - len(study.trials)`.
+2. The interrupted **same** Optuna trial stays `RUNNING` when `resume.pt` exists; training continues from the next epoch (not replaced by a new trial).
+3. Already-finished trials are kept; `study.optimize` is called with `remaining = n_trials - len(study.trials)` so the study still ends at `n_trials` total (COMPLETE + PRUNED count).
 
 No extra CLI flag is required. Pipeline `--from-step` / `--to-step` still control **which stages** run; mid-trial resume applies **inside** the training stage per task.
+
+### `test_node_predictions.csv`
+
+After test evaluation, `run_task_training` also writes:
+
+`data/training/<study_name>/<task>/test_outputs/test_node_predictions.csv`
+
+Columns: `test_scenario`, `operating_point`, `contingency`, `component_name`, `predicted_kpi_class`, `actual_kpi_class`, `difference`.
+
+This is derived from `test_predictions.csv` by resolving `node_token` → `component_name` via the checkpoint `node_vocab`.
 
 ## Related modules
 

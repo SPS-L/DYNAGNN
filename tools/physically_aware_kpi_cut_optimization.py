@@ -1240,32 +1240,719 @@ def merge_shared(
 # Plots / report
 # =============================================================================
 
+PLOT_DPI = 160
+CLASS_COLORS = {
+    0: "#4c78a8",
+    1: "#f58518",
+    2: "#54a24b",
+    3: "#e45756",
+    4: "#b279a2",
+}
+SEVERITY_BIN_EDGES = [0.0, 0.25, 0.50, 0.75, 0.90, 0.99, 1.0]
+SEVERITY_BIN_LABELS = ["Q00–Q25", "Q25–Q50", "Q50–Q75", "Q75–Q90", "Q90–Q99", "Q99–Q100"]
+REP_TARGETS = [("Low", 0.10), ("Median", 0.50), ("Severe", 0.95), ("Extreme", 1.00)]
 
-def plot_tradeoff(frame: pd.DataFrame, pareto: pd.DataFrame, path: Path, title: str) -> None:
-    plt.figure(figsize=(8, 6))
-    plt.scatter(
+
+def _cuts_tuple(row: pd.Series) -> tuple[float, float, float, float]:
+    return (float(row.t0), float(row.t1), float(row.t2), float(row.t3))
+
+
+def _kpi_matrix(kpi_df: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
+    meta = {"OP", "Contingency"}
+    comps = [c for c in kpi_df.columns if c not in meta]
+    keys = kpi_df[["OP", "Contingency"]].copy()
+    keys["OP"] = keys["OP"].map(normalize_op)
+    mat = kpi_df[comps].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    return keys, mat
+
+
+def _assign_classes_matrix(mat: np.ndarray, cuts: tuple[float, float, float, float]) -> np.ndarray:
+    t0, t1, t2, t3 = cuts
+    out = np.full(mat.shape, -1, dtype=np.int8)
+    finite = np.isfinite(mat)
+    v = mat
+    out = np.where(finite & (v <= t0), 0, out)
+    out = np.where(finite & (v > t0) & (v <= t1), 1, out)
+    out = np.where(finite & (v > t1) & (v <= t2), 2, out)
+    out = np.where(finite & (v > t2) & (v <= t3), 3, out)
+    out = np.where(finite & (v > t3), 4, out)
+    return out.astype(np.int8)
+
+
+def _flatten_finite(mat: np.ndarray) -> np.ndarray:
+    return mat[np.isfinite(mat)].astype(float)
+
+
+def _scenario_p95_and_rank(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    with np.errstate(all="ignore"):
+        p95 = np.nanquantile(mat, 0.95, axis=1)
+    rank = np.full(p95.shape, np.nan, dtype=float)
+    finite = np.isfinite(p95)
+    if finite.any():
+        order = np.argsort(p95[finite])
+        ranks = np.empty(order.size, dtype=float)
+        ranks[order] = (np.arange(order.size) + 1) / order.size
+        rank[finite] = ranks
+    return p95, rank
+
+
+def _within_op_severity_percentile(keys: pd.DataFrame, p95: np.ndarray) -> np.ndarray:
+    out = np.full(len(keys), np.nan, dtype=float)
+    tmp = keys.copy()
+    tmp["p95"] = p95
+    for _, g in tmp.groupby("OP", sort=False):
+        idx = g.index.to_numpy()
+        vals = g["p95"].to_numpy(dtype=float)
+        finite = np.isfinite(vals)
+        if not finite.any():
+            continue
+        order = np.argsort(vals[finite])
+        ranks = np.empty(order.size, dtype=float)
+        ranks[order] = (np.arange(order.size) + 1) / order.size
+        local = np.full(vals.shape, np.nan, dtype=float)
+        local[finite] = ranks
+        out[idx] = local
+    return out
+
+
+def _weighted_class_score(classes: np.ndarray) -> np.ndarray:
+    scores = np.full(classes.shape[0], np.nan, dtype=float)
+    for i in range(classes.shape[0]):
+        row = classes[i]
+        valid = row >= 0
+        if valid.any():
+            scores[i] = float(np.mean(row[valid]))
+    return scores
+
+
+def plot_tradeoff(
+    frame: pd.DataFrame,
+    pareto: pd.DataFrame,
+    selected: pd.Series,
+    path: Path,
+    title: str,
+) -> None:
+    fig, ax = plt.subplots(figsize=(8, 6))
+    ax.scatter(
         frame["usability_score"],
         frame["physical_score"],
         s=12,
         alpha=0.35,
-        label="candidates",
+        label=f"candidates (n={len(frame)})",
     )
     if len(pareto):
-        plt.scatter(
+        ax.scatter(
             pareto["usability_score"],
             pareto["physical_score"],
             s=40,
             c="C3",
-            label="Pareto front",
+            label=f"Pareto front (n={len(pareto)})",
+            zorder=2,
         )
-    plt.xlabel("Usability score (class balance / entropy)")
-    plt.ylabel("Physical score (φ–class Spearman + monotonicity)")
-    plt.title(title)
-    plt.grid(True, alpha=0.3)
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(path, dpi=160)
-    plt.close()
+    comb = float(selected["combined_score"]) if pd.notna(selected["combined_score"]) else float("nan")
+    use = float(selected["usability_score"]) if pd.notna(selected["usability_score"]) else float("nan")
+    phys = float(selected["physical_score"]) if pd.notna(selected["physical_score"]) else float("nan")
+    ax.scatter(
+        [use],
+        [phys],
+        s=70,
+        c="#2ca02c",
+        edgecolors="k",
+        linewidths=0.6,
+        label=f"selected (combined={comb:.3f}, U={use:.3f}, P={phys:.3f})",
+        zorder=3,
+    )
+    ax.set_xlabel("Usability score (class balance / entropy)")
+    ax.set_ylabel("Physical score (φ–class Spearman + monotonicity)")
+    ax.set_title(title)
+    ax.grid(True, alpha=0.3)
+    # Keep legend upper-left, away from the dense upper-right candidate cloud.
+    ax.legend(loc="upper left", fontsize=8, framealpha=0.92)
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_selected_class_shares(rec_v, rec_s, path: Path) -> None:
+    classes = np.arange(1, 5)
+    width = 0.36
+    fig, ax = plt.subplots(figsize=(8.5, 5.0))
+    ax.bar(
+        classes - width / 2,
+        [rec_v[f"dynamic_class{i}_share"] for i in classes],
+        width,
+        label="Voltage",
+        color="#4c78a8",
+    )
+    ax.bar(
+        classes + width / 2,
+        [rec_s[f"dynamic_class{i}_share"] for i in classes],
+        width,
+        label="Spower",
+        color="#f58518",
+    )
+    ax.set_xticks(classes)
+    ax.set_xlabel("Dynamic class (class 0 excluded)")
+    ax.set_ylabel("Share among values above the noise floor")
+    ax.set_title("Selected cuts: dynamic class balance")
+    ax.legend()
+    ax.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_raw_kpi_histograms_with_cuts(mat_v, mat_s, cuts_v, cuts_s, path: Path) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2))
+    for title, mat, cuts, ax in (
+        ("Voltage", mat_v, cuts_v, axes[0]),
+        ("Spower", mat_s, cuts_s, axes[1]),
+    ):
+        vals = _flatten_finite(mat)
+        pos = vals[vals > 0]
+        nonpos = int((vals <= 0).sum())
+        logv = np.log10(pos)
+        lo, hi = -12.0, -1.0
+        below = int((logv < lo).sum())
+        above = int((logv > hi).sum())
+        in_range = logv[(logv >= lo) & (logv <= hi)]
+        ax.hist(in_range, bins=80, color="#4c78a8", alpha=0.85)
+        t0, t1, t2, t3 = cuts
+        for a, b, color in (
+            (t0, t1, CLASS_COLORS[1]),
+            (t1, t2, CLASS_COLORS[2]),
+            (t2, t3, CLASS_COLORS[3]),
+            (t3, 10**hi, CLASS_COLORS[4]),
+        ):
+            ax.axvspan(math.log10(max(a, 1e-30)), math.log10(max(b, 1e-30)), color=color, alpha=0.18)
+        for thr, lab in ((t0, "noise"), (t1, "t1"), (t2, "t2"), (t3, "t3")):
+            x = math.log10(thr)
+            ax.axvline(x, color="k", ls="--", lw=1.0, alpha=0.8)
+            ax.text(x, 0.98, lab, transform=ax.get_xaxis_transform(), rotation=90, va="top", ha="right", fontsize=8)
+        ax.set_yscale("log")
+        ax.set_xlim(lo, hi)
+        ax.set_xlabel(r"$\log_{10}$(raw KPI)")
+        ax.set_ylabel("Number of values")
+        ax.set_title(f"{title} raw KPI distribution")
+        ax.text(
+            0.02,
+            0.98,
+            f"zero/nonpositive: {nonpos:,}\npositive below range: {below:,}\npositive above range: {above:,}",
+            transform=ax.transAxes,
+            va="top",
+            fontsize=8,
+            bbox=dict(boxstyle="round", facecolor="white", alpha=0.85, edgecolor="0.8"),
+        )
+        ax.grid(True, alpha=0.25)
+    fig.suptitle("Selected cuts on the raw KPI distributions", y=1.02)
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_overall_and_dynamic_class_distributions(
+    mat_v, mat_s, cuts_v, cuts_s, path_all: Path, path_dyn: Path
+) -> None:
+    def counts(mat, cuts):
+        vals = _flatten_finite(mat)
+        cls = _assign_classes_matrix(vals.reshape(1, -1), cuts).ravel()
+        cls = cls[cls >= 0]
+        return np.bincount(cls, minlength=5).astype(float)
+
+    cv, cs = counts(mat_v, cuts_v), counts(mat_s, cuts_s)
+
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.6))
+    for ax, title, c in ((axes[0], "Voltage", cv), (axes[1], "Spower", cs)):
+        shares = c / max(c.sum(), 1.0)
+        ax.bar(np.arange(5), shares, color=[CLASS_COLORS[i] for i in range(5)])
+        ax.set_xticks(np.arange(5), [f"C{i}" for i in range(5)])
+        ax.set_ylabel("Share of all finite values")
+        ax.set_title(title)
+        for i, s in enumerate(shares):
+            ax.text(i, s + 0.01, f"{s:.1%}", ha="center", fontsize=8)
+        ax.set_ylim(0, max(float(shares.max()) * 1.2, 0.1))
+        ax.grid(axis="y", alpha=0.25)
+    fig.suptitle("Overall class distribution (all values)")
+    fig.tight_layout()
+    fig.savefig(path_all, dpi=PLOT_DPI)
+    plt.close(fig)
+
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.6))
+    for ax, title, c in ((axes[0], "Voltage", cv), (axes[1], "Spower", cs)):
+        dyn = c[1:]
+        shares = dyn / max(dyn.sum(), 1.0)
+        ax.bar(np.arange(1, 5), shares, color=[CLASS_COLORS[i] for i in range(1, 5)])
+        ax.set_xticks(np.arange(1, 5), [f"C{i}" for i in range(1, 5)])
+        ax.set_ylabel("Share above noise floor")
+        ax.set_title(title)
+        for i, s in enumerate(shares, start=1):
+            ax.text(i, s + 0.01, f"{s:.1%}", ha="center", fontsize=8)
+        ax.set_ylim(0, max(float(shares.max()) * 1.2, 0.1))
+        ax.grid(axis="y", alpha=0.25)
+    fig.suptitle("Dynamic class distribution (class 0 excluded)")
+    fig.tight_layout()
+    fig.savefig(path_dyn, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_class_distribution_by_severity(mat, cuts, severity_pct, kpi_name: str, path: Path) -> None:
+    classes = _assign_classes_matrix(mat, cuts)
+    bins = pd.cut(
+        severity_pct,
+        bins=SEVERITY_BIN_EDGES,
+        labels=SEVERITY_BIN_LABELS,
+        include_lowest=True,
+        right=True,
+    )
+    order = list(SEVERITY_BIN_LABELS)
+    means = {c: [] for c in range(1, 5)}
+    for lab in order:
+        mask = np.asarray(bins == lab, dtype=bool)
+        if not mask.any():
+            for c in range(1, 5):
+                means[c].append(np.nan)
+            continue
+        rows = classes[mask]
+        fracs = []
+        for row in rows:
+            valid = row >= 0
+            if not valid.any():
+                fracs.append(np.zeros(4))
+                continue
+            cnt = np.bincount(row[valid], minlength=5).astype(float)
+            dyn = cnt[1:]
+            fracs.append(dyn / max(dyn.sum(), 1.0) if dyn.sum() > 0 else np.zeros(4))
+        arr = np.asarray(fracs, dtype=float)
+        for c in range(1, 5):
+            means[c].append(float(np.nanmean(arr[:, c - 1])))
+
+    fig, ax = plt.subplots(figsize=(10.5, 4.8))
+    x = np.arange(len(order))
+    bottom = np.zeros(len(order), dtype=float)
+    for c in range(1, 5):
+        vals = np.nan_to_num(np.asarray(means[c], dtype=float), nan=0.0)
+        ax.bar(x, vals, bottom=bottom, label=f"Class {c}", color=CLASS_COLORS[c])
+        bottom += vals
+    ax.set_xticks(x, order, rotation=20, ha="right")
+    ax.set_ylabel("Mean share of components above noise")
+    ax.set_title(f"{kpi_name}: class mix by scenario-severity bin")
+    ax.legend(ncol=4, loc="upper left")
+    ax.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_operating_point_class_heatmap(keys, mat, cuts, kpi_name: str, path: Path) -> None:
+    classes = _assign_classes_matrix(mat, cuts)
+    ops = sorted(keys["OP"].unique(), key=lambda s: int(str(s).split("_")[-1]))
+    heat = np.zeros((len(ops), 5), dtype=float)
+    for i, op in enumerate(ops):
+        mask = (keys["OP"] == op).to_numpy()
+        rows = classes[mask].ravel()
+        rows = rows[rows >= 0]
+        if rows.size == 0:
+            continue
+        cnt = np.bincount(rows, minlength=5).astype(float)
+        heat[i] = cnt / cnt.sum()
+    fig, ax = plt.subplots(figsize=(8.5, max(4.5, 0.18 * len(ops))))
+    im = ax.imshow(heat, aspect="auto", cmap="viridis", vmin=0, vmax=1)
+    ax.set_yticks(np.arange(len(ops)), [op.replace("operating_point_", "OP") for op in ops], fontsize=7)
+    ax.set_xticks(np.arange(5), [f"C{i}" for i in range(5)])
+    ax.set_xlabel("Class")
+    ax.set_title(f"{kpi_name}: class share heatmap by operating point")
+    fig.colorbar(im, ax=ax, fraction=0.03, pad=0.02, label="Share")
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def pick_representative_scenarios(keys, p95, global_rank) -> pd.DataFrame:
+    rows = []
+    finite = np.isfinite(global_rank) & np.isfinite(p95)
+    idx = np.where(finite)[0]
+    if idx.size == 0:
+        return pd.DataFrame()
+    for label, target in REP_TARGETS:
+        dists = np.abs(global_rank[idx] - target)
+        j = idx[int(np.argmin(dists))]
+        rows.append(
+            {
+                "representative_label": label,
+                "target_percentile": target,
+                "OP": keys.iloc[j]["OP"],
+                "Contingency": keys.iloc[j]["Contingency"],
+                "row_index": int(j),
+                "scenario_p95": float(p95[j]),
+                "global_severity_percentile": float(global_rank[j]),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def plot_selected_scenario_sorted_profiles(
+    mat_v, cuts_v, reps_v, mat_s, cuts_s, reps_s, path: Path
+) -> None:
+    fig, axes = plt.subplots(4, 2, figsize=(12.5, 14.0), sharex=True)
+    fig.suptitle("Representative scenarios: component KPI values colored by class", y=0.995)
+
+    def draw(ax, mat, cuts, rep_row, kpi_title):
+        i = int(rep_row.row_index)
+        vals = mat[i]
+        finite = np.isfinite(vals) & (vals > 0)
+        vals = vals[finite]
+        if vals.size == 0:
+            ax.set_title(f"{kpi_title} — empty")
+            return
+        order = np.argsort(vals)
+        vals = vals[order]
+        cls = _assign_classes_matrix(vals.reshape(1, -1), cuts).ravel()
+        x = 100.0 * (np.arange(vals.size) + 1) / vals.size
+        for c in range(5):
+            m = cls == c
+            if m.any():
+                ax.scatter(x[m], vals[m], s=8, c=CLASS_COLORS[c], label=f"Class {c}", alpha=0.9)
+        ax.set_yscale("log")
+        ax.set_ylabel("Raw KPI")
+        ax.set_title(
+            f"{kpi_title} — {rep_row.representative_label}\n"
+            f"{rep_row.OP}, {rep_row.Contingency} | P95={rep_row.scenario_p95:.3e}"
+        )
+        ax.grid(True, alpha=0.25)
+
+    for r, (_, rv) in enumerate(reps_v.iterrows()):
+        draw(axes[r, 0], mat_v, cuts_v, rv, "Voltage")
+    for r, (_, rs) in enumerate(reps_s.iterrows()):
+        draw(axes[r, 1], mat_s, cuts_s, rs, "Spower")
+    axes[0, 0].legend(loc="upper left", fontsize=7, ncol=3)
+    axes[-1, 0].set_xlabel("Component percentile after sorting by raw KPI")
+    axes[-1, 1].set_xlabel("Component percentile after sorting by raw KPI")
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_selected_scenario_class_fractions(
+    mat_v, cuts_v, reps_v, mat_s, cuts_s, reps_s, path: Path
+) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.8), sharey=True)
+
+    def panel(ax, mat, cuts, reps, title):
+        bottoms = np.zeros(len(reps))
+        xs = np.arange(len(reps))
+        for c in range(5):
+            heights = []
+            for _, rep in reps.iterrows():
+                row = mat[int(rep.row_index)]
+                finite = np.isfinite(row)
+                cls = _assign_classes_matrix(row[finite].reshape(1, -1), cuts).ravel()
+                heights.append(0.0 if cls.size == 0 else float(np.mean(cls == c)))
+            ax.bar(xs, heights, bottom=bottoms, color=CLASS_COLORS[c], label=f"C{c}")
+            bottoms += np.asarray(heights)
+        ax.set_xticks(xs, [str(x) for x in reps["representative_label"]])
+        ax.set_title(title)
+        ax.set_ylabel("Class fraction")
+        ax.grid(axis="y", alpha=0.25)
+
+    panel(axes[0], mat_v, cuts_v, reps_v, "Voltage")
+    panel(axes[1], mat_s, cuts_s, reps_s, "Spower")
+    axes[0].legend(ncol=5, fontsize=8, loc="upper center")
+    fig.suptitle("Representative scenarios: class fractions")
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_raw_kpi_by_class_boxplots(mat_v, mat_s, cuts_v, cuts_s, path: Path) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.8))
+    for ax, title, mat, cuts in (
+        (axes[0], "Voltage", mat_v, cuts_v),
+        (axes[1], "Spower", mat_s, cuts_s),
+    ):
+        vals = _flatten_finite(mat)
+        vals = vals[vals > 0]
+        cls = _assign_classes_matrix(vals.reshape(1, -1), cuts).ravel()
+        data = [vals[cls == c] for c in range(5)]
+        box_data = [np.log10(d) if d.size else np.array([np.nan]) for d in data]
+        labels = [f"C{c}" for c in range(5)]
+        try:
+            bp = ax.boxplot(box_data, tick_labels=labels, patch_artist=True, showfliers=False)
+        except TypeError:
+            bp = ax.boxplot(box_data, labels=labels, patch_artist=True, showfliers=False)
+        for patch, c in zip(bp["boxes"], range(5)):
+            patch.set_facecolor(CLASS_COLORS[c])
+            patch.set_alpha(0.7)
+        ax.set_ylabel(r"$\log_{10}$(raw KPI)")
+        ax.set_title(title)
+        ax.grid(axis="y", alpha=0.25)
+    fig.suptitle("Raw KPI by assigned class (selected cuts)")
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_severity_vs_class_score(p95_v, score_v, p95_s, score_s, path: Path) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.8), sharey=True)
+    for ax, title, p95, score in (
+        (axes[0], "Voltage", p95_v, score_v),
+        (axes[1], "Spower", p95_s, score_s),
+    ):
+        m = np.isfinite(p95) & np.isfinite(score) & (p95 > 0)
+        ax.scatter(p95[m], score[m], s=10, alpha=0.35, c="#4c78a8")
+        ax.set_xscale("log")
+        ax.set_xlabel("Scenario P95 KPI")
+        ax.set_ylabel("Mean class score")
+        ax.set_title(title)
+        ax.grid(True, alpha=0.25)
+        if int(m.sum()) > 5:
+            rho = safe_spearman(p95[m], score[m])
+            ax.text(0.03, 0.97, f"Spearman={rho:.3f}", transform=ax.transAxes, va="top", fontsize=9)
+    fig.suptitle("Scenario severity vs weighted class score")
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_class3plus_by_severity(sev_v, classes_v, sev_s, classes_s, path: Path) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.6), sharey=True)
+
+    def panel(ax, sev, classes, title):
+        bins = pd.cut(
+            sev,
+            bins=SEVERITY_BIN_EDGES,
+            labels=SEVERITY_BIN_LABELS,
+            include_lowest=True,
+            right=True,
+        )
+        ys = []
+        for lab in SEVERITY_BIN_LABELS:
+            mask = np.asarray(bins == lab, dtype=bool)
+            if not mask.any():
+                ys.append(np.nan)
+                continue
+            rows = classes[mask]
+            fracs = []
+            for row in rows:
+                valid = row >= 0
+                if valid.any():
+                    fracs.append(float(np.mean(row[valid] >= 3)))
+            ys.append(float(np.mean(fracs)) if fracs else np.nan)
+        ax.plot(np.arange(len(SEVERITY_BIN_LABELS)), ys, marker="o")
+        ax.set_xticks(np.arange(len(SEVERITY_BIN_LABELS)), SEVERITY_BIN_LABELS, rotation=20, ha="right")
+        ax.set_ylabel("Mean Class 3+ fraction")
+        ax.set_title(title)
+        ax.grid(True, alpha=0.25)
+
+    panel(axes[0], sev_v, classes_v, "Voltage")
+    panel(axes[1], sev_s, classes_s, "Spower")
+    fig.suptitle("Class 3+ fraction vs scenario severity")
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_phi_vs_class(samples_v, samples_s, cuts_v, cuts_s, path: Path) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.8))
+    for ax, title, samples, cuts in (
+        (axes[0], "Voltage", samples_v, cuts_v),
+        (axes[1], "Spower", samples_s, cuts_s),
+    ):
+        if not samples:
+            ax.set_title(f"{title}: no samples")
+            continue
+        kpis = np.array([s.kpi_value for s in samples], dtype=float)
+        phis = np.array([s.phi for s in samples], dtype=float)
+        cls = _assign_classes_matrix(kpis.reshape(1, -1), cuts).ravel()
+        for c in range(5):
+            m = cls == c
+            if m.any():
+                ax.scatter(np.full(int(m.sum()), c), phis[m], s=14, alpha=0.55, c=CLASS_COLORS[c], label=f"C{c}")
+        ax.set_xticks(range(5), [f"C{c}" for c in range(5)])
+        ax.set_xlabel("Assigned class")
+        ax.set_ylabel("Morphology score φ")
+        ax.set_title(title)
+        ax.grid(True, alpha=0.25)
+    fig.suptitle("Physical morphology φ vs assigned class (morphology sample)")
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def plot_top_candidates_combined(metrics, selected_id: int, path: Path, title: str) -> None:
+    top = metrics.sort_values("combined_score", ascending=False).head(30).copy().reset_index(drop=True)
+    fig, ax = plt.subplots(figsize=(11.0, 4.8))
+    x = np.arange(len(top))
+    colors = ["#ff7f0e" if int(cid) == int(selected_id) else "#4c78a8" for cid in top["candidate_id"]]
+    ax.bar(x, top["combined_score"], color=colors)
+    ax.set_ylabel("Combined score")
+    ax.set_xlabel("Top candidates (ranked)")
+    ax.set_title(title)
+    ax.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(path, dpi=PLOT_DPI)
+    plt.close(fig)
+
+
+def write_diagnostic_plots(
+    plot_dir: Path,
+    df_v: pd.DataFrame,
+    df_s: pd.DataFrame,
+    metrics_v: pd.DataFrame,
+    metrics_s: pd.DataFrame,
+    pareto_v: pd.DataFrame,
+    pareto_s: pd.DataFrame,
+    rec_v: pd.Series,
+    rec_s: pd.Series,
+    samples_v: list,
+    samples_s: list,
+) -> pd.DataFrame:
+    """Write tradeoff plots + colleague-style / extra diagnostics."""
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    cuts_v = _cuts_tuple(rec_v)
+    cuts_s = _cuts_tuple(rec_s)
+
+    keys_v, mat_v = _kpi_matrix(df_v)
+    keys_s, mat_s = _kpi_matrix(df_s)
+    p95_v, rank_v = _scenario_p95_and_rank(mat_v)
+    p95_s, rank_s = _scenario_p95_and_rank(mat_s)
+    sev_v = _within_op_severity_percentile(keys_v, p95_v)
+    sev_s = _within_op_severity_percentile(keys_s, p95_s)
+    classes_v = _assign_classes_matrix(mat_v, cuts_v)
+    classes_s = _assign_classes_matrix(mat_s, cuts_s)
+    score_v = _weighted_class_score(classes_v)
+    score_s = _weighted_class_score(classes_s)
+
+    plot_tradeoff(
+        metrics_v,
+        pareto_v,
+        rec_v,
+        plot_dir / "voltage_usability_vs_physical.png",
+        "Voltage: usability vs physical separation",
+    )
+    plot_tradeoff(
+        metrics_s,
+        pareto_s,
+        rec_s,
+        plot_dir / "spower_usability_vs_physical.png",
+        "Spower: usability vs physical separation",
+    )
+    plot_selected_class_shares(rec_v, rec_s, plot_dir / "00_selected_dynamic_class_balance.png")
+    plot_top_candidates_combined(
+        metrics_v, int(rec_v.candidate_id),
+        plot_dir / "00_voltage_top_combined_scores.png",
+        "Voltage: top combined-score candidates (selected in orange)",
+    )
+    plot_top_candidates_combined(
+        metrics_s, int(rec_s.candidate_id),
+        plot_dir / "00_spower_top_combined_scores.png",
+        "Spower: top combined-score candidates (selected in orange)",
+    )
+
+    plot_raw_kpi_histograms_with_cuts(
+        mat_v, mat_s, cuts_v, cuts_s, plot_dir / "01_raw_kpi_histograms_with_class_cuts.png"
+    )
+    plot_overall_and_dynamic_class_distributions(
+        mat_v, mat_s, cuts_v, cuts_s,
+        plot_dir / "02_overall_class_distribution_all_values.png",
+        plot_dir / "03_dynamic_class_distribution_above_noise.png",
+    )
+    plot_class_distribution_by_severity(
+        mat_v, cuts_v, sev_v, "Voltage", plot_dir / "04a_voltage_class_distribution_by_severity.png"
+    )
+    plot_class_distribution_by_severity(
+        mat_s, cuts_s, sev_s, "Spower", plot_dir / "04b_spower_class_distribution_by_severity.png"
+    )
+    # Combined severity panel (colleague name) + per-KPI variants.
+    fig, axes = plt.subplots(2, 1, figsize=(10.5, 9.0), sharex=False)
+    for ax, mat, cuts, sev, name in (
+        (axes[0], mat_v, cuts_v, sev_v, "Voltage"),
+        (axes[1], mat_s, cuts_s, sev_s, "Spower"),
+    ):
+        classes = _assign_classes_matrix(mat, cuts)
+        bins = pd.cut(
+            sev,
+            bins=SEVERITY_BIN_EDGES,
+            labels=SEVERITY_BIN_LABELS,
+            include_lowest=True,
+            right=True,
+        )
+        means = {c: [] for c in range(1, 5)}
+        for lab in SEVERITY_BIN_LABELS:
+            mask = np.asarray(bins == lab, dtype=bool)
+            if not mask.any():
+                for c in range(1, 5):
+                    means[c].append(np.nan)
+                continue
+            rows = classes[mask]
+            fracs = []
+            for row in rows:
+                valid = row >= 0
+                if not valid.any():
+                    fracs.append(np.zeros(4))
+                    continue
+                cnt = np.bincount(row[valid], minlength=5).astype(float)
+                dyn = cnt[1:]
+                fracs.append(dyn / max(dyn.sum(), 1.0) if dyn.sum() > 0 else np.zeros(4))
+            arr = np.asarray(fracs, dtype=float)
+            for c in range(1, 5):
+                means[c].append(float(np.nanmean(arr[:, c - 1])))
+        x = np.arange(len(SEVERITY_BIN_LABELS))
+        bottom = np.zeros(len(SEVERITY_BIN_LABELS), dtype=float)
+        for c in range(1, 5):
+            vals = np.nan_to_num(np.asarray(means[c], dtype=float), nan=0.0)
+            ax.bar(x, vals, bottom=bottom, label=f"Class {c}", color=CLASS_COLORS[c])
+            bottom += vals
+        ax.set_xticks(x, SEVERITY_BIN_LABELS, rotation=20, ha="right")
+        ax.set_ylabel("Mean share above noise")
+        ax.set_title(name)
+        ax.grid(axis="y", alpha=0.25)
+        ax.legend(ncol=4, loc="upper left", fontsize=8)
+    fig.suptitle("Class mix by scenario-severity bin")
+    fig.tight_layout()
+    fig.savefig(plot_dir / "04_class_distribution_by_severity.png", dpi=PLOT_DPI)
+    plt.close(fig)
+
+    plot_operating_point_class_heatmap(
+        keys_v, mat_v, cuts_v, "Voltage", plot_dir / "05a_voltage_operating_point_class_heatmap.png"
+    )
+    plot_operating_point_class_heatmap(
+        keys_s, mat_s, cuts_s, "Spower", plot_dir / "05b_spower_operating_point_class_heatmap.png"
+    )
+
+    reps_v = pick_representative_scenarios(keys_v, p95_v, rank_v)
+    reps_s = pick_representative_scenarios(keys_s, p95_s, rank_s)
+    if len(reps_v):
+        reps_v = reps_v.copy()
+        reps_v.insert(0, "KPI", "Voltage")
+    if len(reps_s):
+        reps_s = reps_s.copy()
+        reps_s.insert(0, "KPI", "Spower")
+    reps = pd.concat([reps_v, reps_s], ignore_index=True) if len(reps_v) or len(reps_s) else pd.DataFrame()
+
+    if len(reps_v) and len(reps_s):
+        plot_selected_scenario_sorted_profiles(
+            mat_v, cuts_v, reps_v, mat_s, cuts_s, reps_s,
+            plot_dir / "06_selected_scenario_sorted_kpi_profiles.png",
+        )
+        plot_selected_scenario_class_fractions(
+            mat_v, cuts_v, reps_v, mat_s, cuts_s, reps_s,
+            plot_dir / "07_selected_scenario_class_fractions.png",
+        )
+
+    plot_raw_kpi_by_class_boxplots(
+        mat_v, mat_s, cuts_v, cuts_s, plot_dir / "08_raw_kpi_by_class_boxplots.png"
+    )
+    plot_severity_vs_class_score(
+        p95_v, score_v, p95_s, score_s,
+        plot_dir / "09_scenario_severity_vs_weighted_class_score.png",
+    )
+    plot_class3plus_by_severity(
+        sev_v, classes_v, sev_s, classes_s, plot_dir / "10_class3plus_fraction_by_severity.png"
+    )
+    plot_phi_vs_class(
+        samples_v, samples_s, cuts_v, cuts_s, plot_dir / "11_morphology_phi_vs_class.png"
+    )
+    return reps
 
 
 # =============================================================================
@@ -1338,25 +2025,29 @@ def main(argv: Optional[list[str]] = None) -> None:
     pareto_v.to_csv(out / "pareto_voltage.csv", index=False)
     pareto_s.to_csv(out / "pareto_spower.csv", index=False)
 
-    plot_tradeoff(
-        metrics_v,
-        pareto_v,
-        out / "plots" / "voltage_usability_vs_physical.png",
-        "Voltage: usability vs physical separation",
-    )
-    plot_tradeoff(
-        metrics_s,
-        pareto_s,
-        out / "plots" / "spower_usability_vs_physical.png",
-        "Spower: usability vs physical separation",
-    )
-
     rec_v = metrics_v.sort_values(
         ["diagnostic_feasible", "combined_score"], ascending=[False, False]
     ).iloc[0]
     rec_s = metrics_s.sort_values(
         ["diagnostic_feasible", "combined_score"], ascending=[False, False]
     ).iloc[0]
+
+    print("\nWriting diagnostic plots...")
+    reps = write_diagnostic_plots(
+        out / "plots",
+        df_v,
+        df_s,
+        metrics_v,
+        metrics_s,
+        pareto_v,
+        pareto_s,
+        rec_v,
+        rec_s,
+        samples_v,
+        samples_s,
+    )
+    if len(reps):
+        reps.to_csv(out / "representative_scenarios.csv", index=False)
 
     recommendation: dict[str, Any] = {
         "method": {
@@ -1438,6 +2129,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     print("\nVoltage recommended cuts:", recommendation["voltage_recommended"]["cuts"])
     print("Spower recommended cuts:", recommendation["spower_recommended"]["cuts"])
     print(f"\nResults written to: {out}")
+    print(f"Plots written to: {out / 'plots'}")
     print("Copy recommended cuts into config.yaml under kpi.class_bins.*.cuts.")
 
 

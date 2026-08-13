@@ -87,7 +87,7 @@ Example (for **bus**, use **Type** `bus` in both cases; **Fault name** is a `bus
 | | `validation` | float | Validation fraction or OP count |
 | | `testing` | float | Test fraction or OP count |
 | | `pair_aware.*` | see below | Fixed loss / decoding settings (not Optuna-tuned) |
-| **optuna** | `n_trials` | integer | Passed to Optuna `study.optimize(..., n_trials=...)` (pruned trials count). On restart, only the remaining trials are asked after mid-epoch `resume.pt` is finished |
+| **optuna** | `n_trials` | integer | Target number of Optuna trials per task (`study.optimize`; pruned count). Restart continues mid-epoch `resume.pt` on the **same** trial, then asks only remaining trials |
 | | `study_name` | string (**required**) | Folder name for `data/training/<study_name>/` and `data/model/<study_name>/` |
 | | `hparams.*` | see `config.yaml` | Search spaces for model capacity + optimizer |
 | **inference** | `initialization_duration` | float (s), or `0` / omit | Steady-state run for `DYNAGNN.py` |
@@ -124,7 +124,7 @@ The other `pair_aware` keys do **not** enter $\mathcal{L}$ as scalar multipliers
 
 Legacy config aliases still accepted for the inactive gate: `gate_threshold` → `inactive_gate_threshold`, `gate_pos_weight_mode` → `inactive_gate_pos_weight_mode`.
 
-### Diagnostic plots
+### Diagnostic plots and test tables
 
 After training, figures are written to `data/training/<study_name>/<task>/plots/` by [`modules/training_plots.py`](modules/training_plots.md):
 
@@ -133,6 +133,14 @@ After training, figures are written to `data/training/<study_name>/<task>/plots/
 | `loss_curve.png` | One multi-subplot PNG (total, classification, regression, gate, ordinal); train blue / val orange — from the winning Optuna trial’s `history.csv` |
 | `score_curve.png` | Validation selection scores (`class` / `gated` / `logKPI` / selected) from the same trial history |
 | `confusion_matrix.png`, `distance_histogram.png`, `node_example_*.png` | Test-set diagnostics from the final train+val model |
+
+Test tables under `data/training/<study_name>/<task>/test_outputs/` include:
+
+| File | Contents |
+|------|----------|
+| `test_predictions.csv` | Per-node test rows (`node_token`, `true_class`, `selected_prediction`, …) |
+| `test_node_predictions.csv` | Same predictions with `component_name`, `predicted_kpi_class`, `actual_kpi_class`, `difference` |
+| `test_metrics.json`, `test_confusion_matrix.csv`, … | Aggregate metrics and related CSV summaries |
 
 ### `optuna.hparams` (tuned)
 
@@ -511,9 +519,9 @@ inference:
   initialization_duration: 10.0  # steady-state run before graph build; use 0 to skip
 ```
 
-With `model.num_classes = len(cuts) + 2`, the highest class index is the action/disconnection **flag** class. Voltage and Spower are tuned independently with Optuna; validation checkpoints maximize a balanced multi-class selection score (see [`src/training.md`](src/training.md)). After the search, best hparams are **retrained on train+val** for the winning trial’s `best_epoch` epochs; that model is written under `model/<study_name>/` as `voltage_best_model.pt` and `spower_best_model.pt` and evaluated on test.
+With `model.num_classes = len(cuts) + 2`, the highest class index is the action/disconnection **flag** class. Voltage and Spower are tuned independently with Optuna; validation checkpoints maximize a balanced multi-class selection score (see [`src/training.md`](src/training.md)). After the search, best hparams are **retrained on train+val** for the winning trial’s `best_epoch` epochs; that model is written under `model/<study_name>/` as `voltage_best_model.pt` and `spower_best_model.pt` and evaluated on test. Test tables include `test_outputs/test_predictions.csv` and `test_outputs/test_node_predictions.csv`.
 
-If training is interrupted mid-trial, re-run the training stage: each task resumes from `data/training/<study_name>/<task>/optuna_trials/trial_N/resume.pt` (per-task; Voltage and Spower do not share resume state). See [`pair_aware_training.md`](modules/pair_aware_training.md#mid-trial-resume).
+If training is interrupted mid-trial, re-run the training stage: each task continues the **same** Optuna trial from `data/training/<study_name>/<task>/optuna_trials/trial_N/resume.pt` (per-task; Voltage and Spower do not share resume state), then asks only remaining trials up to `optuna.n_trials`. See [`pair_aware_training.md`](modules/pair_aware_training.md#mid-trial-resume).
 
 **Example (Nordic):** four cuts → classes 0–4 by KPI magnitude, flag class 5, `num_classes: 6`.
 
