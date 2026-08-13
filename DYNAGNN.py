@@ -482,6 +482,18 @@ def main() -> None:
             "one row per scenario."
         ),
     )
+    parser.add_argument(
+        "--with-map",
+        type=Path,
+        default=None,
+        metavar="COORDS_JSON",
+        help=(
+            "Write map.html in each scenario folder using this substation coordinates JSON. "
+            "Object keyed by IIDM substation id; each value needs latitude/longitude "
+            "(or lat/lon or y/x). Omit to skip the map. "
+            "Nordic example: tools/nordic_substations_coordinates.json"
+        ),
+    )
     args = parser.parse_args()
 
     logger = _setup_logger()
@@ -570,6 +582,32 @@ def main() -> None:
             f"nodes={int(pair[0].x.shape[0])}, edges={int(pair[0].edge_attr.shape[0])}",
         ],
     )
+    map_layout = None
+    if args.with_map:
+        from modules.prediction_map import (
+            ensure_plotly,
+            prepare_component_map_layout,
+            resolve_substation_coords,
+            write_scenario_prediction_map,
+        )
+
+        ensure_plotly()
+        map_coords, coords_source = resolve_substation_coords(
+            coords_path=args.with_map,
+            metadata=metadata,
+        )
+        map_layout = prepare_component_map_layout(
+            data_base,
+            metadata,
+            map_coords,
+            coords_source=coords_source,
+        )
+        logger.info(
+            "prediction_map — layout nodes=%d edges=%d coords=%s",
+            len(map_layout.nodes),
+            len(map_layout.edges),
+            coords_source,
+        )
     allow_countries = _allowed_countries(cfg)
     bus_mask_all, bus_names, gen_mask_all, gen_names = _build_masks_and_names(metadata, allow_countries=allow_countries)
     logger.info(
@@ -676,6 +714,26 @@ def main() -> None:
                 s_hp=s_hp,
                 logger=logger,
             )
+            if map_layout is not None:
+                try:
+                    map_path = write_scenario_prediction_map(
+                        out_path=scenario_dir / "map.html",
+                        layout=map_layout,
+                        data=data_base,
+                        metadata=metadata,
+                        voltage_csv=scenario_dir / "prediction_voltage.csv",
+                        spower_csv=scenario_dir / "prediction_spower.csv",
+                        scenario_id=scenario_id,
+                        op_name=op_name,
+                        event_id=component_name,
+                        loc_type=str(getattr(sample_cpu, "event_location_type", "")),
+                        loc_idx=int(getattr(sample_cpu, "event_location_index", -1)),
+                        loc_id=str(getattr(sample_cpu, "event_location_id", component_name)),
+                        max_class=num_classes - 1,
+                    )
+                    logger.info("  scenario_%s: saved %s", scenario_id, map_path.name)
+                except Exception as map_exc:
+                    logger.error("scenario_%s — map.html failed: %s", scenario_id, map_exc)
         except Exception as exc:
             logger.error("scenario_%s — failed (component=%s): %s", scenario_id, component_name, exc)
             raise

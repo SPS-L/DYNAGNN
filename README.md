@@ -170,6 +170,8 @@ Earlier-stage outputs must already exist under `<data.path>/`. See [`docs/HowTo.
 
 ```bash
 python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/events.csv
+python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/events.csv \
+  --with-map tools/nordic_substations_coordinates.json
 ```
 
 **`events.csv`** — one row per scenario:
@@ -184,10 +186,13 @@ python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/eve
 | `1` | `<fault_component_id_1>` |
 | `2` | `<fault_component_id_2>` |
 
+**`--with-map`** — optional path to a **substation coordinates JSON**. Writes `scenario_<id>/map.html`. Nordic: `tools/nordic_substations_coordinates.json`. Keys are IIDM substation ids; each value has `latitude`/`longitude` (or `x`/`y`). Schema: [`docs/src/inference.md`](docs/src/inference.md#with-map-coordinates-json).
+
 **Outputs** (under `<case-dir>/dynagnn_output/`):
 
 - `electrical_distance.csv`
 - `scenario_<id>/prediction_voltage.csv`, `prediction_spower.csv`
+- `scenario_<id>/map.html` (only with `--with-map path/to/coords.json`: component-level graph coloured by those two CSVs)
 
 ---
 ## Adaptive Model Selection (`dynagnn-ams`)
@@ -270,5 +275,5 @@ python3 DYNAGNN.py \
   --events-csv "/path/to/events.csv"
 ```
 
-Predictions are written under `<case-dir>/dynagnn_output/`.
+Predictions are written under `<case-dir>/dynagnn_output/`. Add `--with-map tools/nordic_substations_coordinates.json` to also write `scenario_<id>/map.html` (component-level graph coloured by the two prediction CSVs).
 

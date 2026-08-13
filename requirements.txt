@@ -8,8 +8,9 @@ numpy>=1.24
 pandas>=2.0
 scipy>=1.10
 
-# Plotting (dataset class-distribution figure)
+# Plotting (dataset class-distribution figure; --with-map HTML)
 matplotlib>=3.7
+plotly>=5.0
 
 # Power grid / IIDM (graph construction, electrical distance)
 pypowsybl>=1.0.0

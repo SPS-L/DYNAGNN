@@ -2,6 +2,34 @@
 
 Optional utilities that are **not** stages of `main.py`. Use them when you need extra analysis; the core training pipeline does not call these scripts.
 
+## Nordic substation coordinates
+
+**File:** [`nordic_substations_coordinates.json`](nordic_substations_coordinates.json)
+
+Schematic one-line coordinates for the bundled Nordic example. Pass this path to `DYNAGNN.py --with-map` to write a component-level `map.html` in each scenario folder:
+
+```bash
+python3 DYNAGNN.py \
+  --case-dir examples/Nordic/data/inputs/operating_point_1 \
+  --events-csv /path/to/events.csv \
+  --with-map tools/nordic_substations_coordinates.json
+```
+
+### JSON shape
+
+Object keyed by **IIDM substation id**. Each value needs a position (`latitude`/`longitude`, `lat`/`lon`, or `y`/`x`). Keys starting with `_` and extra fields (e.g. `area`) are ignored.
+
+```json
+{
+  "_comment": "Nordic uses schematic x=longitude, y=latitude (not geographic)",
+  "S_4011": {"latitude": 10.0, "longitude": 2.6, "area": "north"},
+  "S_4012": {"latitude": 8.4, "longitude": 2.6, "area": "north"},
+  "S_1013": {"latitude": 9.2, "longitude": 4.6, "area": "north"}
+}
+```
+
+For another network, copy this schema and use your case’s substation ids. See [`docs/src/inference.md`](../docs/src/inference.md#with-map-coordinates-json).
+
 ## Physically aware KPI cut optimization
 
 **Script:** [`physically_aware_kpi_cut_optimization.py`](physically_aware_kpi_cut_optimization.py)

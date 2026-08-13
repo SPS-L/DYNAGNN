@@ -560,7 +560,7 @@ Dependencies (`torch`, `torch-geometric`, `pypowsybl`, …) are pulled by pip. N
 | Entry point | Role |
 |-------------|------|
 | `main.py` | Training pipeline (simulations → KPIs → checkpoints) |
-| `DYNAGNN.py` | Inference on new operating points and events |
+| `DYNAGNN.py` | Inference on new operating points and events (`--with-map path.json` writes `map.html`) |
 | `dynagnn-ams` | Optional model reduction from a scenario `.dsl` (IIDM switch retention) |
 
 ### Bundled Nordic models

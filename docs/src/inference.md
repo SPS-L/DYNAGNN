@@ -10,7 +10,11 @@ For **scenario `.dsl` → IIDM model reduction** (switch retention), use the sep
 
 ```bash
 python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/events.csv
+python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/events.csv \
+  --with-map tools/nordic_substations_coordinates.json
 ```
+
+`--with-map` is omitted by default. When a coordinates JSON is passed, each scenario folder also gets a component-level `map.html` coloured by the two prediction CSVs (see [`prediction_map`](../modules/prediction_map.md)). For the bundled Nordic case use [`tools/nordic_substations_coordinates.json`](../../tools/nordic_substations_coordinates.json).
 
 ## Inputs
 
@@ -18,6 +22,7 @@ python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/eve
 |--------|---------|
 | `--case-dir` | One OP folder (IIDM, `.dyd`, `.jobs`, …) |
 | `--events-csv` | One row per scenario (see below) |
+| `--with-map` | Optional path to a substation coordinates JSON. Writes `map.html` in each `scenario_<id>/` folder |
 | `config.yaml` | `data.path`, `model.num_classes`, `network.country_filter`, `inference.initialization_duration`, `dynawo.path` |
 | `<data.path>/model/<study_name>/` | `voltage_best_model.pt`, `spower_best_model.pt`, scalers (`optuna.study_name`) |
 
@@ -39,6 +44,39 @@ Example:
 | `1` | `<fault_component_id_1>` |
 | `2` | `<fault_component_id_2>` |
 
+## `--with-map` coordinates JSON
+
+Optional. Omit `--with-map` to skip the map. Pass a JSON path to write `scenario_<id>/map.html` (component-level graph coloured by the two prediction CSVs).
+
+Nordic example file: [`tools/nordic_substations_coordinates.json`](../../tools/nordic_substations_coordinates.json).
+
+```bash
+python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/events.csv \
+  --with-map tools/nordic_substations_coordinates.json
+```
+
+**Schema** — object keyed by **IIDM substation id** (same ids as in the case `.xiidm` / `.iidm`). Each value is an object with a plot position:
+
+| Field | Required | Notes |
+|-------|----------|--------|
+| `latitude` or `lat` or `y` | yes | Vertical plot coordinate |
+| `longitude` or `lon` or `x` | yes | Horizontal plot coordinate |
+| other keys (`area`, …) | no | Ignored |
+| keys starting with `_` (e.g. `_comment`) | — | Ignored |
+
+Plot uses `x = longitude`, `y = latitude`. Values may be geographic lat/lon **or** schematic one-line coordinates (Nordic uses schematic numbers in those fields, not real geography). At least one JSON key must match a substation on the graph (`S_4011` also matches `4011` and vice versa).
+
+```json
+{
+  "_comment": "optional; ignored",
+  "S_4011": {"latitude": 10.0, "longitude": 2.6},
+  "S_4012": {"latitude": 8.4, "longitude": 2.6},
+  "S_1013": {"y": 9.2, "x": 4.6}
+}
+```
+
+GeoJSON `FeatureCollection` is also accepted (`properties.station_code` / `code` / `id` plus lat/lon). Full Nordic file and layout notes: [`prediction_map`](../modules/prediction_map.md), [`tools/README.md`](../../tools/README.md).
+
 ## Outputs
 
 Under `<case-dir>/dynagnn_output/`:
@@ -48,6 +86,7 @@ Under `<case-dir>/dynagnn_output/`:
 | `electrical_distance.csv` | Pairwise electrical distances for this case |
 | `scenario_<id>/prediction_voltage.csv` | Bus-level predicted severity class (one class per component) |
 | `scenario_<id>/prediction_spower.csv` | Generator-level predicted severity class (one class per component) |
+| `scenario_<id>/map.html` | Component-level predicted-class graph (**only** with `--with-map COORDS_JSON`) |
 
 ## Flow (summary)
 
@@ -56,6 +95,7 @@ Under `<case-dir>/dynagnn_output/`:
 3. **Build graph** (`graph_construction.build_graph`, compact).
 4. Load **scalers** and **pair-aware GINE** checkpoints from `<data.path>/model/<study_name>/` (`optuna.study_name` in `config.yaml`).
 5. For each `events.csv` row: clone the base graph, resolve the event, set `fault_on`, append `dz_fault`, scale features, attach node/contingency tokens and event masks from the checkpoint vocabularies, run voltage and spower forward passes, decode to one class per target component.
+6. If `--with-map COORDS_JSON`: write `scenario_<id>/map.html` from the two prediction CSVs (component-level schematic; see [`prediction_map`](../modules/prediction_map.md)).
 
 Decoding follows the checkpoint’s `selected_output` (`class`, `gated`, or `log_kpi`). The flag class is learned by the model — there is no deterministic post-hoc override from disconnection flags at inference time.
 
@@ -81,4 +121,5 @@ Training uses the same lookup and fault rules — see [`training.md`](training.m
 ## Related modules
 
 - [`pair_aware_inference`](../modules/pair_aware_inference.md), [`pair_aware_gine`](../modules/pair_aware_gine.md)
+- [`prediction_map`](../modules/prediction_map.md) (`--with-map COORDS_JSON`)
 - [`graph_construction`](../modules/graph_construction.md), [`electric_distance`](../modules/electric_distance.md), [`initialization`](../modules/initialization.md), [`dynawo_runner`](../modules/dynawo_runner.md)
