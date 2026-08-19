@@ -614,6 +614,13 @@ def _run_epoch(
     activity_gated_chunks: list[np.ndarray] = []
     activity_log_chunks: list[np.ndarray] = []
     prediction_rows: list[dict] = []
+    # Optional per-scenario macro-F1 stats (full-class view).
+    # Scenario is an (operating_point, contingency) pair; each graph in the
+    # batch corresponds to one scenario.
+    scenario_key_to_idx: dict[tuple[str, str], int] = {}
+    scenario_conf_class_full: list[np.ndarray] = []
+    scenario_conf_gated_full: list[np.ndarray] = []
+    scenario_conf_log_full: list[np.ndarray] = []
 
     with torch.set_grad_enabled(train_mode):
         for data in loader:
@@ -706,6 +713,62 @@ def _run_epoch(
                 target_graph_all = data.batch[target_mask].detach().cpu().numpy()
                 target_token_all = data.node_token[target_mask].detach().cpu().numpy()
                 valid_indices = np.flatnonzero(valid_mask.detach().cpu().numpy())
+                graph_idx_arr = target_graph_all[valid_indices]
+                graph_to_scenario_idx = np.empty(num_graphs, dtype=np.int64)
+                for graph_idx in range(num_graphs):
+                    key = (ops[graph_idx], events[graph_idx])
+                    if key not in scenario_key_to_idx:
+                        scenario_key_to_idx[key] = len(scenario_conf_class_full)
+                        scenario_conf_class_full.append(
+                            np.zeros((num_classes, num_classes), dtype=np.int64)
+                        )
+                        scenario_conf_gated_full.append(
+                            np.zeros((num_classes, num_classes), dtype=np.int64)
+                        )
+                        scenario_conf_log_full.append(
+                            np.zeros((num_classes, num_classes), dtype=np.int64)
+                        )
+                    graph_to_scenario_idx[graph_idx] = scenario_key_to_idx[key]
+                scenario_idx_arr = graph_to_scenario_idx[graph_idx_arr]
+
+                def _update_scenario_confusion(
+                    conf_list: list[np.ndarray],
+                    scenario_ids: np.ndarray,
+                    y_true: np.ndarray,
+                    y_pred: np.ndarray,
+                ) -> None:
+                    if scenario_ids.size == 0:
+                        return
+                    unique_scenarios = np.unique(scenario_ids)
+                    local_s = np.searchsorted(unique_scenarios, scenario_ids)
+                    num_pairs = int(num_classes) * int(num_classes)
+                    pair_index = (y_true.astype(np.int64) * int(num_classes)) + y_pred.astype(np.int64)
+                    flat = local_s.astype(np.int64) * num_pairs + pair_index
+                    counts = np.bincount(
+                        flat,
+                        minlength=int(len(unique_scenarios)) * num_pairs,
+                    ).reshape(int(len(unique_scenarios)), int(num_classes), int(num_classes))
+                    for i, s_global in enumerate(unique_scenarios):
+                        conf_list[int(s_global)] += counts[i]
+
+                _update_scenario_confusion(
+                    scenario_conf_class_full,
+                    scenario_idx_arr,
+                    y_np,
+                    class_pred_np,
+                )
+                _update_scenario_confusion(
+                    scenario_conf_gated_full,
+                    scenario_idx_arr,
+                    y_np,
+                    gated_pred_np,
+                )
+                _update_scenario_confusion(
+                    scenario_conf_log_full,
+                    scenario_idx_arr,
+                    y_np,
+                    log_pred_np,
+                )
                 probabilities = torch.softmax(detached_logits, dim=1).cpu().numpy()
 
                 for local_idx, target_idx in enumerate(valid_indices):
@@ -745,6 +808,45 @@ def _run_epoch(
         "activity_gated": classification_metrics(activity_true, _cat(activity_gated_chunks), num_classes, selection_score_weights),
         "activity_log_kpi": classification_metrics(activity_true, _cat(activity_log_chunks), num_classes, selection_score_weights),
     }
+    if collect_predictions and scenario_conf_class_full:
+        def _macro_f1_from_conf_list(conf_list: list[np.ndarray]) -> tuple[float, float, int]:
+            macros: list[float] = []
+            for conf in conf_list:
+                support = conf.sum(axis=1).astype(np.float64)
+                if float(support.sum()) <= 0.0:
+                    continue
+                predicted = conf.sum(axis=0).astype(np.float64)
+                tp = np.diag(conf).astype(np.float64)
+                precision = np.divide(tp, predicted, out=np.zeros_like(tp), where=predicted > 0)
+                recall = np.divide(tp, support, out=np.zeros_like(tp), where=support > 0)
+                denom = precision + recall
+                f1 = np.divide(
+                    2.0 * precision * recall,
+                    denom,
+                    out=np.zeros_like(denom),
+                    where=denom > 0,
+                )
+                present = support > 0
+                macros.append(float(f1[present].mean()))
+            if not macros:
+                return 0.0, 0.0, 0
+            arr = np.asarray(macros, dtype=np.float64)
+            return float(arr.mean()), float(np.percentile(arr, 10)), int(arr.size)
+
+        mean, p10, n = _macro_f1_from_conf_list(scenario_conf_class_full)
+        result["full_class_class"]["avg_scenario_macro_f1"] = mean
+        result["full_class_class"]["p10_scenario_macro_f1"] = p10
+        result["full_class_class"]["n_scenarios"] = n
+
+        mean, p10, n = _macro_f1_from_conf_list(scenario_conf_gated_full)
+        result["full_class_gated"]["avg_scenario_macro_f1"] = mean
+        result["full_class_gated"]["p10_scenario_macro_f1"] = p10
+        result["full_class_gated"]["n_scenarios"] = n
+
+        mean, p10, n = _macro_f1_from_conf_list(scenario_conf_log_full)
+        result["full_class_log_kpi"]["avg_scenario_macro_f1"] = mean
+        result["full_class_log_kpi"]["p10_scenario_macro_f1"] = p10
+        result["full_class_log_kpi"]["n_scenarios"] = n
     # Backward-compatible aliases; these are learned full-class metrics.
     result["combined_class"] = result["full_class_class"]
     result["combined_gated"] = result["full_class_gated"]

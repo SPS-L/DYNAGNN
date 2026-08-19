@@ -142,6 +142,8 @@ Test tables under `data/training/<study_name>/<task>/test_outputs/` include:
 | `test_node_predictions.csv` | Same predictions with `component_name`, `predicted_kpi_class`, `actual_kpi_class`, `difference` |
 | `test_metrics.json`, `test_confusion_matrix.csv`, … | Aggregate metrics and related CSV summaries |
 
+Exact JSON/CSV field layout and the scenario macro-F1 (mean/P10) definitions are documented in [`testing_outputs.md`](testing_outputs.md).
+
 ### `optuna.hparams` (tuned)
 
 `hidden_dim`, `node_id_dim`, `contingency_id_dim`, `type_dim`, `pair_dim`, `num_gnn_layers`, `decoder_hidden_dim`, `dropout`, `lr`, `weight_decay`.

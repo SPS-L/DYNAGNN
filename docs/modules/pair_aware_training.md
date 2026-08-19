@@ -77,6 +77,8 @@ Columns: `test_scenario`, `operating_point`, `contingency`, `component_name`, `p
 
 This is derived from `test_predictions.csv` by resolving `node_token` → `component_name` via the checkpoint `node_vocab`.
 
+For the exact `test_outputs/` JSON/CSV schema (including scenario macro-F1 mean/P10 fields), see [`testing_outputs.md`](../testing_outputs.md).
+
 ## Related modules
 
 - [`pair_aware_gine`](pair_aware_gine.md), [`training_plots`](training_plots.md), [`voltage_training`](voltage_training.md), [`spower_training`](spower_training.md)

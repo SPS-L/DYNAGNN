@@ -25,7 +25,7 @@ End-to-end **pair-aware GINE training**: build a shared PyG dataset (voltage + s
 | `data/model/<study_name>/voltage_best_model.pt`, `spower_best_model.pt` | Deployment checkpoints |
 | `data/model/<study_name>/voltage_best_hparams.json`, `spower_best_hparams.json` | Checkpoint metadata (hparams, vocabs, cuts, …) |
 | `data/model/<study_name>/training_summary.json` | Best-trial summary for both tasks |
-| `data/training/<study_name>/voltage/`, `…/<study_name>/spower/` | Per-task Optuna SQLite/CSV, `optuna_trials/trial_N/` (incl. mid-trial `resume.pt`), `test_outputs/` (`test_predictions.csv`, `test_node_predictions.csv`, metrics), and `plots/` (`optuna.study_name`). `loss_curve.png` is one multi-subplot figure (total + classification / regression / gate / ordinal; train blue / val orange) from the best trial’s `history.csv` via [`training_plots`](../modules/training_plots.md) |
+| `data/training/<study_name>/voltage/`, `…/<study_name>/spower/` | Per-task Optuna SQLite/CSV, `optuna_trials/trial_N/` (incl. mid-trial `resume.pt`), `test_outputs/` (`test_predictions.csv`, `test_node_predictions.csv`, metrics), and `plots/` (`optuna.study_name`). `loss_curve.png` is one multi-subplot figure (total + classification / regression / gate / ordinal; train blue / val orange) from the best trial’s `history.csv` via [`training_plots`](../modules/training_plots.md). Exact `test_outputs` layout (including scenario macro-F1 mean/P10) is in [`testing_outputs.md`](../testing_outputs.md). |
 
 ## Main entry point
 
