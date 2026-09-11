@@ -1,4 +1,4 @@
-# AMS — Adaptive Model Selection (model reduction)
+# AMS — Adaptive Model Simplification (model reduction)
 
 Pip-installable companion to [DYNAGNN](https://github.com/SPS-L/DYNAGNN) for **node-breaker model reduction** from a scenario `.dsl` file plus network IIDM/DYD.
 

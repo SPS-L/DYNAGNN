@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dynagnn-ams"
 version = "1.2.0"
-description = "DYNAGNN Adaptive Model Selection: TwinEU DSL scenario → IIDM switch retention"
+description = "DYNAGNN Adaptive Model Simplification: TwinEU DSL scenario → IIDM switch retention"
 readme = "README.md"
 requires-python = ">=3.10,<3.11"
 license = { text = "Apache-2.0" }

@@ -543,9 +543,27 @@ Set `model.num_classes` to **`len(cuts) + 2`**. Applied cuts are recorded in `<d
 
 ---
 
+## Prediction map (`DYNAGNN.py --with-map`)
+
+After training, pass a substation coordinates JSON to write an interactive `scenario_<id>/map.html` next to the prediction CSVs:
+
+```bash
+python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/events.csv \
+  --with-map tools/nordic_substations_coordinates.json
+```
+
+Nordic coordinates: [`tools/nordic_substations_coordinates.json`](../tools/nordic_substations_coordinates.json). CLI and JSON schema: [`src/inference.md`](src/inference.md#with-map-coordinates-json).
+
+<p align="center">
+  <img src="../assets/map_prediction_example.png" alt="Example DYNAGNN.py --with-map output: Nordic component-level predicted-class schematic" width="720">
+</p>
+<p align="center"><em>Example of <code>map.html</code> on Nordic: buses coloured by voltage class, generators by spower class, event component as a diamond. Open the HTML in a browser for pan/zoom and the full legend.</em></p>
+
+---
+
 ## AMS — model reduction (`AMS/` → pip package `dynagnn-ams`)
 
-The **`AMS/`** folder is a **standalone pip package** (`dynagnn-ams`) for **Adaptive Model Selection**: it uses trained DYNAGNN checkpoints to simplify node-breaker models before simulation. It is **not** invoked by DYNAGNN `main.py` and does not use `config.yaml`.
+The **`AMS/`** folder is a **standalone pip package** (`dynagnn-ams`) for **Adaptive Model Simplification**: it uses trained DYNAGNN checkpoints to simplify node-breaker models before simulation. It is **not** invoked by DYNAGNN `main.py` and does not use `config.yaml`.
 
 ### Install
 

@@ -16,7 +16,7 @@ This repository centres on **dynamic activity prediction**: a pair-aware residua
 
 That prediction stack is self-contained — **`main.py`** runs the full training pipeline; **`DYNAGNN.py`** applies the trained models to new operating points and writes per-component class predictions.
 
-The work also belongs to the wider **AMS (Adaptive Model Selection)** research programme, which asks where a time-domain simulation should retain full model detail. The optional **`AMS/`** folder is the pip package **`dynagnn-ams`**: **node-breaker model reduction** from a scenario `.dsl` plus network IIDM/DYD. Ready-to-use **Nordic checkpoints** are bundled under `AMS/dynagnn_ams/models/Nordic/`.
+The work also belongs to the wider **AMS (Adaptive Model Simplification)** research programme, which asks where a time-domain simulation should retain full model detail. The optional **`AMS/`** folder is the pip package **`dynagnn-ams`**: **node-breaker model reduction** from a scenario `.dsl` plus network IIDM/DYD. Ready-to-use **Nordic checkpoints** are bundled under `AMS/dynagnn_ams/models/Nordic/`.
 
 ## What DYNAGNN does
 
@@ -192,10 +192,10 @@ python3 DYNAGNN.py --case-dir /path/to/operating_point --events-csv /path/to/eve
 
 - `electrical_distance.csv`
 - `scenario_<id>/prediction_voltage.csv`, `prediction_spower.csv`
-- `scenario_<id>/map.html` (only with `--with-map path/to/coords.json`: component-level graph coloured by those two CSVs)
+- `scenario_<id>/map.html` (only with `--with-map path/to/coords.json`: component-level graph coloured by those two CSVs; example in [`docs/HowTo.md`](docs/HowTo.md#prediction-map-dynagnnpy---with-map))
 
 ---
-## Adaptive Model Selection (`dynagnn-ams`)
+## Adaptive Model Simplification (`dynagnn-ams`)
 **AMS (`dynagnn-ams`)** — optional **model reduction** from a scenario `.dsl` plus network IIDM/DYD: `pip install "dynagnn-ams @ git+https://github.com/SPS-L/DYNAGNN.git#subdirectory=AMS"`, then `dynagnn-ams scenario.dsl network.xiidm network.dyd -n Nordic`. Checkpoints under `AMS/dynagnn_ams/models/<network>/`. Independent of DYNAGNN `main.py`; does not read `config.yaml`. See [`AMS/README.md`](AMS/README.md).
 
 ## Nordic example — train on bundled data
